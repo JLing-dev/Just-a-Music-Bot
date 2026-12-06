@@ -14,7 +14,7 @@ Apple Music links to a single song are matched like a text search.
 Other links that yt-dlp understands are passed straight to it (untested apart from YouTube).
 Spotify links are not supported yet.
 ### Queue
-Per-server queue with /skip, /pause, /resume, /queue and /stop.
+Per-server queue with `/skip`, `/pause`, `/resume`, `/queue` and `/stop`.
 ### Limits
 10 queued songs per person, 100 per server (adjustable in Main.java).
 ### Auto-leave
@@ -25,15 +25,15 @@ The next song is prepared while the current one plays, and repeat requests skip 
 # Commands
 ### Command	 ---- What it does
 
-/play <song> ----	Play or queue a song name, link, or playlist
+`/play <song>` ----	Play or queue a song name, link, or playlist
 
-/skip ----	Skip the current song
+`/skip` ----	Skip the current song
 
-/pause & /resume ----	Pause or resume playback
+`/pause` & `/resume` ----	Pause or resume playback
 
-/queue ----	Show what's playing and the next 10 songs
+`/queue` ----	Show what's playing and the next 10 songs
 
-/stop	---- Stop, clear the queue, and leave the voice channel
+`/stop`	---- Stop, clear the queue, and leave the voice channel
 
 # How it Works
 ### Resolve
@@ -59,7 +59,7 @@ A Discord bot token
 
 # Running Locally
 
-The token is read from the DISCORD_TOKEN environment variable.
+The token is read from the `DISCORD_TOKEN` environment variable.
 
 ### Windows PowerShell
 
@@ -79,9 +79,9 @@ In IntelliJ you can instead add DISCORD_TOKEN=... under Run → Edit Configurati
 
 The deploy/Dockerfile builds an image with Java 25, ffmpeg, yt-dlp and Deno. The bot's compiled libraries are copied in, and yt-dlp updates itself every time the container starts.
 
-1. Build the bot: ./gradlew installDist (on Windows: .\gradlew installDist). This creates build/install/MusicBot/lib.
-2. Copy deploy/Dockerfile and the lib folder into one folder on your server.
-3. Create a .env file in that folder containing DISCORD_TOKEN=your-token, and keep it private (chmod 600 .env).
+1. Build the bot: `./gradlew installDist` (on Windows: `.\gradlew installDist`). This creates `build/install/MusicBot/lib`.
+2. Copy `deploy/Dockerfile` and the lib folder into one folder on your server.
+3. Create a .env file in that folder containing `DISCORD_TOKEN=your-token`, and keep it private (chmod 600 .env).
 4. Build and run:
 
 `bash`
@@ -92,13 +92,13 @@ The deploy/Dockerfile builds an image with Java 25, ffmpeg, yt-dlp and Deno. The
 
 `docker logs -f musicbot`
 
-To update: rebuild lib, copy it over the old one, then docker build, docker rm -f musicbot, and docker run again.
+To update: rebuild lib, copy it over the old one, then docker build, `docker rm -f musicbot`, and docker run again.
 
-ZimaOS note: if docker build fails with mkdir /root/.docker: read-only file system, run it as sudo env DOCKER_CONFIG=/tmp/dockercfg docker build -t musicbot .
+ZimaOS note: if docker build fails with `mkdir /root/.docker`: read-only file system, run it as `sudo env DOCKER_CONFIG=/tmp/dockercfg docker build -t musicbot` .
 
 # Configurations
 
-Settings live as constants at the top of Main.java:
+Settings live as constants at the top of `Main.java`:
 
 Constant | Default	| Meaning
 
@@ -115,13 +115,13 @@ ALONE_LEAVE_MINUTES |	2 |	Leave after this long alone in the channel
 The scoring weights for picking the best YouTube result are in TrackMatcher.java.
 
 # Troubleshooting
-Songs stop playing: YouTube changes things regularly. Restart the container (docker restart musicbot) to pull the newest yt-dlp, and check docker logs.
+Songs stop playing: YouTube changes things regularly. Restart the container (`docker restart musicbot`) to pull the newest yt-dlp, and check docker logs.
 
 "Unknown interaction" errors: usually a second copy of the bot is running somewhere (for example in your IDE). Both copies receive every command. Stop the extra one.
 
-Broken pipe messages after /skip: harmless. It is the download process being cut off mid-song.
+Broken pipe messages after `/skip`: harmless. It is the download process being cut off mid-song.
 
-A song takes several seconds to start: the first song after /play needs a fresh lookup and stream setup (around 8 seconds on my server). Songs later in the queue start quickly because they are preloaded.
+A song takes several seconds to start: the first song after `/play` needs a fresh lookup and stream setup (around 8 seconds on my server). Songs later in the queue start quickly because they are preloaded.
 
 Bot joins but is silent: check the channel permissions (Connect and Speak), and the logs for yt-dlp or ffmpeg errors.
 
@@ -136,7 +136,7 @@ iTunes limits how many searches one address can make per minute.
 
 # Versions
 
-Each release is tagged in Git (v1.0, v1.1, and so on), so any version can be checked out with git checkout v1.0.
+Each release is tagged in Git (`v1.0`, `v1.1`, and so on), so any version can be checked out with `git checkout v1.0`.
 
 # Legal
 
