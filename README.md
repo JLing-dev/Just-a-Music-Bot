@@ -100,10 +100,15 @@ ZimaOS note: if docker build fails with mkdir /root/.docker: read-only file syst
 Settings live as constants at the top of Main.java:
 
 Constant | Default	| Meaning
+
 MAX_QUEUED_PER_USER |	10 |	Songs one person can have queued
+
 MAX_QUEUE_SIZE |	100 |	Songs queued per server
+
 PLAYLIST_LIMIT |	25 |	Songs taken from a playlist link
+
 IDLE_LEAVE_MINUTES |	5 |	Leave after this long with nothing playing
+
 ALONE_LEAVE_MINUTES |	2 |	Leave after this long alone in the channel
 
 The scoring weights for picking the best YouTube result are in TrackMatcher.java.
