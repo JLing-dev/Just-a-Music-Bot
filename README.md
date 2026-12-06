@@ -40,7 +40,7 @@ The next song is prepared while the current one plays, and repeat requests skip 
 Text and Apple Music links are looked up in iTunes to get the real title, artist and duration.
 ### Match
 yt-dlp fetches the top 10 YouTube results, and TrackMatcher scores them (duration, title words, artist name, "Artist - Topic" auto-generated channels, penalty words).
-###Stream
+### Stream
 yt-dlp pipes the audio into ffmpeg, which outputs raw 48 kHz stereo PCM. JDA sends it to Discord.
 
 Discord requires end-to-end voice encryption (DAVE), which this bot handles with JDAVE.
