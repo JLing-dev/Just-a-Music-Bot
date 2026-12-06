@@ -5,25 +5,32 @@ A self-hosted Discord music bot written in Java. Ask for a song by name or link 
 It is designed to run on a small home server (it runs in Docker on ZimaOS), and is intended for personal use on your own Discord servers.
 
 # Features
-Smart text search. Looks up the real song (title, artist, length) with the iTunes Search API, then scores YouTube candidates against it. Length is the strongest signal, and live versions, covers, remixes, karaoke and similar are penalized unless you asked for them.
-Links.
+### Smart Text Search
+Looks up the real song (title, artist, length) with the iTunes Search API, then scores YouTube candidates against it. Length is the strongest signal, and live versions, covers, remixes, karaoke and similar are penalized unless you asked for them.
+### Links
 YouTube video links play exactly what was linked.
 YouTube playlist links (youtube.com/playlist?list=...) add the first 25 songs.
 Apple Music links to a single song are matched like a text search.
 Other links that yt-dlp understands are passed straight to it (untested apart from YouTube).
 Spotify links are not supported yet.
-Queue. Per-server queue with /skip, /pause, /resume, /queue and /stop.
+### Queue
+Per-server queue with /skip, /pause, /resume, /queue and /stop.
 Limits. 10 queued songs per person, 100 per server (adjustable in Main.java).
 Auto-leave. Leaves 5 minutes after nothing is playing (or paused), and 2 minutes after the last human leaves the voice channel.
 Preloading and caching. The next song is prepared while the current one plays, and repeat requests skip the lookup step.
 
 # Commands
-Command	What it does
-/play <song>	Play or queue a song name, link, or playlist
-/skip	Skip the current song
-/pause / /resume	Pause or resume playback
-/queue	Show what's playing and the next 10 songs
-/stop	Stop, clear the queue, and leave the voice channel
+### Command	 ---- What it does
+
+/play <song> ----	Play or queue a song name, link, or playlist
+
+/skip ----	Skip the current song
+
+/pause & /resume ----	Pause or resume playback
+
+/queue ----	Show what's playing and the next 10 songs
+
+/stop	---- Stop, clear the queue, and leave the voice channel
 
 # How it Works
 Resolve. Text and Apple Music links are looked up in iTunes to get the real title, artist and duration.
