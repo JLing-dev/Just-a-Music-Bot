@@ -63,15 +63,15 @@ The token is read from the DISCORD_TOKEN environment variable.
 
 ### Windows PowerShell
 
-$env:DISCORD_TOKEN = "your-token"
+`$env:DISCORD_TOKEN = "your-token"`
 
-.\gradlew run
+`.\gradlew run`
 
-bash
+`bash`
 
 ### Linux / macOS
 
-DISCORD_TOKEN=your-token ./gradlew run
+`DISCORD_TOKEN=your-token ./gradlew run`
 
 In IntelliJ you can instead add DISCORD_TOKEN=... under Run → Edit Configurations → Environment variables. Optionally add --enable-native-access=ALL-UNNAMED as a VM option to silence native-library warnings.
 
@@ -83,13 +83,13 @@ The deploy/Dockerfile builds an image with Java 25, ffmpeg, yt-dlp and Deno. The
 2. Copy deploy/Dockerfile and the lib folder into one folder on your server.
 3. Create a .env file in that folder containing DISCORD_TOKEN=your-token, and keep it private (chmod 600 .env).
 4. Build and run:
-bash
+`bash`
 
-docker build -t musicbot .
+`docker build -t musicbot .`
+`
+docker run -d --name musicbot --restart unless-stopped --env-file .env musicbot`
 
-docker run -d --name musicbot --restart unless-stopped --env-file .env musicbot
-
-docker logs -f musicbot
+`docker logs -f musicbot`
 
 To update: rebuild lib, copy it over the old one, then docker build, docker rm -f musicbot, and docker run again.
 
