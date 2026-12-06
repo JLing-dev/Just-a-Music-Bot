@@ -15,9 +15,12 @@ Other links that yt-dlp understands are passed straight to it (untested apart fr
 Spotify links are not supported yet.
 ### Queue
 Per-server queue with /skip, /pause, /resume, /queue and /stop.
-Limits. 10 queued songs per person, 100 per server (adjustable in Main.java).
-Auto-leave. Leaves 5 minutes after nothing is playing (or paused), and 2 minutes after the last human leaves the voice channel.
-Preloading and caching. The next song is prepared while the current one plays, and repeat requests skip the lookup step.
+### Limits
+10 queued songs per person, 100 per server (adjustable in Main.java).
+### Auto-leave
+Leaves 5 minutes after nothing is playing (or paused), and 2 minutes after the last human leaves the voice channel.
+### Preloading and caching
+The next song is prepared while the current one plays, and repeat requests skip the lookup step.
 
 # Commands
 ### Command	 ---- What it does
@@ -33,9 +36,12 @@ Preloading and caching. The next song is prepared while the current one plays, a
 /stop	---- Stop, clear the queue, and leave the voice channel
 
 # How it Works
-Resolve. Text and Apple Music links are looked up in iTunes to get the real title, artist and duration.
-Match. yt-dlp fetches the top 10 YouTube results, and TrackMatcher scores them (duration, title words, artist name, "Artist - Topic" auto-generated channels, penalty words).
-Stream. yt-dlp pipes the audio into ffmpeg, which outputs raw 48 kHz stereo PCM. JDA sends it to Discord.
+### Resolve
+Text and Apple Music links are looked up in iTunes to get the real title, artist and duration.
+### Match
+yt-dlp fetches the top 10 YouTube results, and TrackMatcher scores them (duration, title words, artist name, "Artist - Topic" auto-generated channels, penalty words).
+###Stream
+yt-dlp pipes the audio into ffmpeg, which outputs raw 48 kHz stereo PCM. JDA sends it to Discord.
 
 Discord requires end-to-end voice encryption (DAVE), which this bot handles with JDAVE.
 
@@ -45,11 +51,11 @@ JDA 6.3.0 or newer
 ffmpeg, yt-dlp and Deno available on the PATH (yt-dlp needs a JavaScript runtime for YouTube)
 A Discord bot token
 # Discord Setup
-In the Discord Developer Portal, create an application and add a bot.
-On the Bot tab: turn Public Bot off if the bot is only for your own servers, leave Requires OAuth2 Code Grant off, and leave the privileged intents off (none are needed).
-Reset and copy the bot token. Treat it like a password and never commit it.
-Under OAuth2 → URL Generator, choose the scopes bot and applications.commands, and the permissions View Channels, Send Messages, Connect and Speak. Open the generated link to add the bot to your server.
-For hidden voice channels, give the bot's role View Channel, Connect and Speak on that channel (or its category) explicitly.
+1. In the Discord Developer Portal, create an application and add a bot.
+2. On the Bot tab: turn Public Bot off if the bot is only for your own servers, leave Requires OAuth2 Code Grant off, and leave the privileged intents off (none are needed).
+3. Reset and copy the bot token. Treat it like a password and never commit it.
+4. Under OAuth2 → URL Generator, choose the scopes bot and applications.commands, and the permissions View Channels, Send Messages, Connect and Speak. Open the generated link to add the bot to your server.
+5. For hidden voice channels, give the bot's role View Channel, Connect and Speak on that channel (or its category) explicitly.
 
 # Running Locally
 
@@ -58,7 +64,9 @@ The token is read from the DISCORD_TOKEN environment variable.
 ### Windows PowerShell
 
 $env:DISCORD_TOKEN = "your-token"
+
 .\gradlew run
+
 bash
 
 ### Linux / macOS
