@@ -1,4 +1,4 @@
-Just a Music Bot
+# Just a Music Bot
 
 A self-hosted Discord music bot written in Java. Ask for a song by name or link and it plays the most accurate match it can find, even if you misspell it: "Bohemian Rapsody" resolves to Queen's Bohemian Rhapsody.
 
