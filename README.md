@@ -83,11 +83,12 @@ The deploy/Dockerfile builds an image with Java 25, ffmpeg, yt-dlp and Deno. The
 2. Copy deploy/Dockerfile and the lib folder into one folder on your server.
 3. Create a .env file in that folder containing DISCORD_TOKEN=your-token, and keep it private (chmod 600 .env).
 4. Build and run:
+
 `bash`
 
 `docker build -t musicbot .`
-`
-docker run -d --name musicbot --restart unless-stopped --env-file .env musicbot`
+
+`docker run -d --name musicbot --restart unless-stopped --env-file .env musicbot`
 
 `docker logs -f musicbot`
 
