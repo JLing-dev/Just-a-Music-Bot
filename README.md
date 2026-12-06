@@ -48,15 +48,21 @@ For hidden voice channels, give the bot's role View Channel, Connect and Speak o
 
 The token is read from the DISCORD_TOKEN environment variable.
 
+
+
 Windows PowerShell
 
 $env:DISCORD_TOKEN = "your-token"
 .\gradlew run
 bash
 
+
+
 Linux / macOS
 
 DISCORD_TOKEN=your-token ./gradlew run
+
+
 
 In IntelliJ you can instead add DISCORD_TOKEN=... under Run → Edit Configurations → Environment variables. Optionally add --enable-native-access=ALL-UNNAMED as a VM option to silence native-library warnings.
 
