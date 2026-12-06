@@ -52,7 +52,7 @@ ffmpeg, yt-dlp and Deno available on the PATH (yt-dlp needs a JavaScript runtime
 A Discord bot token
 # Discord Setup
 1. In the Discord Developer Portal, create an application and add a bot.
-2. On the Bot tab: turn Public Bot off if the bot is only for your own servers, leave Requires OAuth2 Code Grant off, and leave the privileged intents off (none are needed).
+2. On the Bot tab: turn Public bot off if the bot is only for your own servers, leave Requires OAuth2 Code Grant off, and leave the privileged intents off (none are needed).
 3. Reset and copy the bot token. Treat it like a password and never commit it.
 4. Under OAuth2 → URL Generator, choose the scopes bot and applications.commands, and the permissions View Channels, Send Messages, Connect and Speak. Open the generated link to add the bot to your server.
 5. For hidden voice channels, give the bot's role View Channel, Connect and Speak on that channel (or its category) explicitly.
@@ -79,8 +79,8 @@ In IntelliJ you can instead add DISCORD_TOKEN=... under Run → Edit Configurati
 
 The deploy/Dockerfile builds an image with Java 25, ffmpeg, yt-dlp and Deno. The bot's compiled libraries are copied in, and yt-dlp updates itself every time the container starts.
 
-Build the bot: ./gradlew installDist (on Windows: .\gradlew installDist). This creates build/install/MusicBot/lib.
-Copy deploy/Dockerfile and the lib folder into one folder on your server.
+1. Build the bot: ./gradlew installDist (on Windows: .\gradlew installDist). This creates build/install/MusicBot/lib.
+2. Copy deploy/Dockerfile and the lib folder into one folder on your server.
 Create a .env file in that folder containing DISCORD_TOKEN=your-token, and keep it private (chmod 600 .env).
 Build and run:
 bash
