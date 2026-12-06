@@ -81,11 +81,14 @@ The deploy/Dockerfile builds an image with Java 25, ffmpeg, yt-dlp and Deno. The
 
 1. Build the bot: ./gradlew installDist (on Windows: .\gradlew installDist). This creates build/install/MusicBot/lib.
 2. Copy deploy/Dockerfile and the lib folder into one folder on your server.
-Create a .env file in that folder containing DISCORD_TOKEN=your-token, and keep it private (chmod 600 .env).
-Build and run:
+3. Create a .env file in that folder containing DISCORD_TOKEN=your-token, and keep it private (chmod 600 .env).
+4. Build and run:
 bash
+
 docker build -t musicbot .
+
 docker run -d --name musicbot --restart unless-stopped --env-file .env musicbot
+
 docker logs -f musicbot
 
 To update: rebuild lib, copy it over the old one, then docker build, docker rm -f musicbot, and docker run again.
@@ -96,26 +99,33 @@ ZimaOS note: if docker build fails with mkdir /root/.docker: read-only file syst
 
 Settings live as constants at the top of Main.java:
 
-Constant	Default	Meaning
-MAX_QUEUED_PER_USER	10	Songs one person can have queued
-MAX_QUEUE_SIZE	100	Songs queued per server
-PLAYLIST_LIMIT	25	Songs taken from a playlist link
-IDLE_LEAVE_MINUTES	5	Leave after this long with nothing playing
-ALONE_LEAVE_MINUTES	2	Leave after this long alone in the channel
+Constant | Default	| Meaning
+MAX_QUEUED_PER_USER |	10 |	Songs one person can have queued
+MAX_QUEUE_SIZE |	100 |	Songs queued per server
+PLAYLIST_LIMIT |	25 |	Songs taken from a playlist link
+IDLE_LEAVE_MINUTES |	5 |	Leave after this long with nothing playing
+ALONE_LEAVE_MINUTES |	2 |	Leave after this long alone in the channel
 
 The scoring weights for picking the best YouTube result are in TrackMatcher.java.
 
 # Troubleshooting
 Songs stop playing: YouTube changes things regularly. Restart the container (docker restart musicbot) to pull the newest yt-dlp, and check docker logs.
+
 "Unknown interaction" errors: usually a second copy of the bot is running somewhere (for example in your IDE). Both copies receive every command. Stop the extra one.
+
 Broken pipe messages after /skip: harmless. It is the download process being cut off mid-song.
+
 A song takes several seconds to start: the first song after /play needs a fresh lookup and stream setup (around 8 seconds on my server). Songs later in the queue start quickly because they are preloaded.
+
 Bot joins but is silent: check the channel permissions (Connect and Speak), and the logs for yt-dlp or ffmpeg errors.
 
 # Known limitations
 Spotify links aren't supported yet.
+
 Apple Music albums and playlists aren't supported, only single-song links.
+
 Cached matches live in memory and reset when the bot restarts. A wrong match repeats until the cache expires or the bot restarts; rewording the request gives a fresh lookup.
+
 iTunes limits how many searches one address can make per minute.
 
 # Versions
