@@ -11,6 +11,8 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.ArrayList;
+import java.util.List;
 
 public class ItunesClient {
 
@@ -25,6 +27,21 @@ public class ItunesClient {
         String url = "https://itunes.apple.com/search?media=music&entity=song&limit=5&term="
                 + URLEncoder.encode(query, StandardCharsets.UTF_8);
         return firstTrack(fetch(url));
+    }
+
+    /** Returns up to `limit` songs matching the query, best match first. */
+    public static List<TrackInfo> searchAll(String query, int limit) throws Exception {
+        String url = "https://itunes.apple.com/search?media=music&entity=song&limit=" + limit + "&term="
+                + URLEncoder.encode(query, StandardCharsets.UTF_8);
+        DataArray results = fetch(url).getArray("results");
+        List<TrackInfo> list = new ArrayList<>();
+        for (int i = 0; i < results.length(); i++) {
+            DataObject r = results.getObject(i);
+            if (!r.hasKey("trackName") || !r.hasKey("artistName")) continue;
+            int seconds = (int) Math.round(r.getLong("trackTimeMillis", 0) / 1000.0);
+            list.add(new TrackInfo(r.getString("trackName"), r.getString("artistName"), seconds));
+        }
+        return list;
     }
 
     /** Looks up the song behind an Apple Music link (it must be a link to one song). */

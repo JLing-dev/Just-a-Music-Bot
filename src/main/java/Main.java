@@ -2,16 +2,20 @@ import club.minnced.discord.jdave.interop.JDaveSessionFactory;
 import net.dv8tion.jda.api.JDABuilder;
 import net.dv8tion.jda.api.audio.AudioModuleConfig;
 import net.dv8tion.jda.api.audio.AudioSendHandler;
+import net.dv8tion.jda.api.components.actionrow.ActionRow;
+import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.GuildVoiceState;
 import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel;
 import net.dv8tion.jda.api.events.guild.voice.GuildVoiceUpdateEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
+import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.events.session.ReadyEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.Commands;
+import net.dv8tion.jda.api.interactions.commands.build.OptionData;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.utils.cache.CacheFlag;
 import org.jetbrains.annotations.NotNull;
@@ -21,14 +25,19 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Queue;
+import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class Main extends ListenerAdapter {
@@ -37,8 +46,9 @@ public class Main extends ListenerAdapter {
     private static final int MAX_QUEUED_PER_USER = 10;
     private static final int MAX_QUEUE_SIZE = 100;
     private static final int PLAYLIST_LIMIT = 25;
-    private static final long IDLE_LEAVE_MINUTES = 5;   // nothing playing (or paused)
-    private static final long ALONE_LEAVE_MINUTES = 2;  // no humans left in the channel
+    private static final long IDLE_LEAVE_MINUTES = 5;    // nothing playing (or paused)
+    private static final long ALONE_LEAVE_MINUTES = 2;   // no humans left in the channel
+    private static final long SEARCH_EXPIRY_MS = 5 * 60 * 1000; // how long a /search dropdown stays valid
 
     private static final ExecutorService WORKER = Executors.newCachedThreadPool();
     private static final ScheduledExecutorService SCHEDULER =
@@ -48,7 +58,15 @@ public class Main extends ListenerAdapter {
                 return t;
             });
 
+    enum LoopMode { OFF, SONG, QUEUE }
+
+    /** How the current song is leaving: finished by itself, skipped by a person, or dropped entirely. */
+    enum Advance { FINISHED, SKIPPED, DROP }
+
+    record PendingSearch(long userId, List<TrackInfo> results, long createdAt) {}
+
     private final Map<Long, GuildPlayer> players = new ConcurrentHashMap<>();
+    private final Map<String, PendingSearch> pendingSearches = new ConcurrentHashMap<>();
 
     public static void main(String[] args) throws Exception {
         String token = System.getenv("DISCORD_TOKEN");
@@ -70,10 +88,23 @@ public class Main extends ListenerAdapter {
         event.getJDA().updateCommands().addCommands(
                 Commands.slash("play", "Play a song or playlist from a link or a search")
                         .addOption(OptionType.STRING, "song", "A URL or the name of a song", true),
+                Commands.slash("search", "Search for a song and pick the right one")
+                        .addOption(OptionType.STRING, "query", "What to search for", true),
                 Commands.slash("skip", "Skip the current song"),
                 Commands.slash("pause", "Pause the music"),
                 Commands.slash("resume", "Resume the music"),
+                Commands.slash("nowplaying", "Show the current song"),
                 Commands.slash("queue", "Show what's playing and what's next"),
+                Commands.slash("shuffle", "Shuffle the queue"),
+                Commands.slash("loop", "Repeat the current song or the whole queue")
+                        .addOptions(new OptionData(OptionType.STRING, "mode", "What to repeat", true)
+                                .addChoice("off", "off")
+                                .addChoice("song", "song")
+                                .addChoice("queue", "queue")),
+                Commands.slash("remove", "Remove a song from the queue")
+                        .addOptions(new OptionData(OptionType.INTEGER, "position", "Its number in /queue", true)
+                                .setMinValue(1)),
+                Commands.slash("wrongsong", "The current song is the wrong version: play the next best match"),
                 Commands.slash("stop", "Stop playing, clear the queue and leave")
         ).queue();
     }
@@ -89,10 +120,29 @@ public class Main extends ListenerAdapter {
 
         switch (event.getName()) {
             case "play" -> handlePlay(event, guild, player);
+            case "search" -> handleSearch(event);
+            case "wrongsong" -> handleWrongSong(event, player);
             case "skip" -> event.reply(player.skip() ? "Skipped." : "Nothing is playing.").queue();
             case "pause" -> event.reply(player.pause() ? "Paused." : "Nothing is playing.").queue();
             case "resume" -> event.reply(player.resume() ? "Resumed." : "Nothing is paused.").queue();
+            case "nowplaying" -> event.reply(player.describeNowPlaying()).queue();
             case "queue" -> event.reply(player.describeQueue()).queue();
+            case "shuffle" -> {
+                int count = player.shuffle();
+                event.reply(count < 2 ? "Need at least 2 songs in the queue to shuffle."
+                        : "Shuffled " + count + " songs.").queue();
+            }
+            case "loop" -> {
+                LoopMode mode = LoopMode.valueOf(event.getOption("mode").getAsString().toUpperCase(Locale.ROOT));
+                player.setLoop(mode);
+                event.reply("Loop: " + mode.name().toLowerCase(Locale.ROOT)).queue();
+            }
+            case "remove" -> {
+                int position = (int) event.getOption("position").getAsLong();
+                Song removed = player.remove(position);
+                event.reply(removed == null ? "There's no song at position " + position + "."
+                        : "Removed: " + removed.title()).queue();
+            }
             case "stop" -> {
                 player.stop();
                 event.reply("Stopped and left the channel.").queue();
@@ -136,26 +186,145 @@ public class Main extends ListenerAdapter {
         WORKER.submit(() -> {
             try {
                 List<Song> songs = Song.resolveAll(input);
-                GuildPlayer.AddResult result = player.enqueueAll(songs, userId);
-
-                String message;
-                if (result.added() == 0) {
-                    message = "The queue limit has been reached. Wait for some songs to play first.";
-                } else if (songs.size() == 1) {
-                    message = (result.startedNow() ? "Now playing: " : "Queued: ") + songs.get(0).title();
-                } else {
-                    message = "Added " + result.added() + " songs";
-                    if (result.added() < songs.size()) {
-                        message += " (" + (songs.size() - result.added()) + " skipped because of queue limits)";
-                    }
-                    message += result.startedNow() ? ". Now playing: " + songs.get(0).title() : ".";
-                }
-                event.getHook().sendMessage(message).queue();
+                GuildPlayer.AddResult result = player.enqueueAll(songs, userId, input);
+                event.getHook().sendMessage(describeAdd(result, songs)).queue();
             } catch (Exception e) {
                 player.idleCheck();
                 event.getHook().sendMessage("Couldn't find that: " + e.getMessage()).queue();
             }
         });
+    }
+
+    /** /search: show the top iTunes matches in a dropdown. */
+    private void handleSearch(SlashCommandInteractionEvent event) {
+        String query = event.getOption("query").getAsString().trim();
+        long userId = event.getUser().getIdLong();
+        event.deferReply().queue();
+
+        WORKER.submit(() -> {
+            try {
+                List<TrackInfo> results = ItunesClient.searchAll(query, 5);
+                if (results.isEmpty()) {
+                    event.getHook().sendMessage("No songs found for that. Try /play, which can also search YouTube directly.").queue();
+                    return;
+                }
+
+                long now = System.currentTimeMillis();
+                pendingSearches.values().removeIf(p -> now - p.createdAt() > SEARCH_EXPIRY_MS);
+                String searchId = UUID.randomUUID().toString().substring(0, 8);
+                pendingSearches.put(searchId, new PendingSearch(userId, results, now));
+
+                StringSelectMenu.Builder menu = StringSelectMenu.create("pick:" + searchId)
+                        .setPlaceholder("Pick the right song");
+                for (int i = 0; i < results.size(); i++) {
+                    TrackInfo t = results.get(i);
+                    menu.addOption(cut(t.display(), 100), String.valueOf(i), fmt(t.durationSeconds()));
+                }
+                event.getHook().sendMessage("Which one did you mean?")
+                        .addComponents(ActionRow.of(menu.build())).queue();
+            } catch (Exception e) {
+                event.getHook().sendMessage("Search failed: " + e.getMessage()).queue();
+            }
+        });
+    }
+
+    /** The person picked a result from a /search dropdown. */
+    @Override
+    public void onStringSelectInteraction(@NotNull StringSelectInteractionEvent event) {
+        if (!event.getComponentId().startsWith("pick:")) return;
+        String searchId = event.getComponentId().substring("pick:".length());
+        PendingSearch pending = pendingSearches.get(searchId);
+        Guild guild = event.getGuild();
+        Member member = event.getMember();
+
+        if (pending == null || guild == null || member == null) {
+            event.reply("That search has expired. Run /search again.").setEphemeral(true).queue();
+            return;
+        }
+        if (pending.userId() != event.getUser().getIdLong()) {
+            event.reply("Only the person who searched can pick a result.").setEphemeral(true).queue();
+            return;
+        }
+        GuildVoiceState voiceState = member.getVoiceState();
+        if (voiceState == null || !voiceState.inAudioChannel()) {
+            event.reply("Join a voice channel first, then pick again.").setEphemeral(true).queue();
+            return;
+        }
+        if (!pendingSearches.remove(searchId, pending)) {
+            return; // already handled
+        }
+
+        TrackInfo info = pending.results().get(Integer.parseInt(event.getValues().get(0)));
+        long userId = event.getUser().getIdLong();
+        GuildPlayer player = players.computeIfAbsent(guild.getIdLong(), id -> new GuildPlayer(guild));
+
+        event.editMessage("Picked: " + info.display() + " - looking it up...")
+                .setComponents(Collections.emptyList()).queue();
+        guild.getAudioManager().openAudioConnection(voiceState.getChannel());
+
+        WORKER.submit(() -> {
+            try {
+                Song song = TrackMatcher.findBest(info, "");
+                GuildPlayer.AddResult result = player.enqueueAll(List.of(song), userId, info.display());
+                event.getHook().sendMessage(describeAdd(result, List.of(song))).queue();
+            } catch (Exception e) {
+                player.idleCheck();
+                event.getHook().sendMessage("Couldn't find that: " + e.getMessage()).queue();
+            }
+        });
+    }
+
+    /** /wrongsong: blacklist the current video and play the next best match. */
+    private void handleWrongSong(SlashCommandInteractionEvent event, GuildPlayer player) {
+        QueueItem item = player.currentItem();
+        if (item == null) {
+            event.reply("Nothing is playing.").setEphemeral(true).queue();
+            return;
+        }
+        String query = item.query();
+        if (!Song.isReMatchable(query)) {
+            event.reply("That song came from a direct link, so there's nothing to correct.")
+                    .setEphemeral(true).queue();
+            return;
+        }
+
+        event.deferReply().queue();
+        WORKER.submit(() -> {
+            try {
+                String badId = Song.videoId(item.song().pageUrl());
+                if (badId != null) TrackMatcher.ban(badId);
+                ResolveCache.remove(ResolveCache.key(query));
+
+                Song better = Song.resolve(query); // runs the matching again, without the banned video
+                boolean replaced = player.replaceCurrent(item, new QueueItem(better, item.requesterId(), query));
+                event.getHook().sendMessage(replaced ? "Replaced it with: " + better.title()
+                        : "That song already finished.").queue();
+            } catch (Exception e) {
+                event.getHook().sendMessage("Couldn't find another match: " + e.getMessage()).queue();
+            }
+        });
+    }
+
+    private static String describeAdd(GuildPlayer.AddResult result, List<Song> songs) {
+        if (result.added() == 0) {
+            return "The queue limit has been reached. Wait for some songs to play first.";
+        }
+        if (songs.size() == 1) {
+            return (result.startedNow() ? "Now playing: " : "Queued: ") + songs.get(0).title();
+        }
+        String message = "Added " + result.added() + " songs";
+        if (result.added() < songs.size()) {
+            message += " (" + (songs.size() - result.added()) + " skipped because of queue limits)";
+        }
+        return message + (result.startedNow() ? ". Now playing: " + songs.get(0).title() : ".");
+    }
+
+    private static String fmt(long totalSeconds) {
+        return String.format("%d:%02d", totalSeconds / 60, totalSeconds % 60);
+    }
+
+    private static String cut(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, max - 1) + "…";
     }
 
     /** A song we know how to stream: a display title plus a page URL for yt-dlp. */
@@ -171,7 +340,7 @@ public class Main extends ListenerAdapter {
 
         /** Remembers results, so asking for the same thing again is fast. */
         static Song resolve(String input) throws Exception {
-            String key = input.trim().toLowerCase(Locale.ROOT);
+            String key = ResolveCache.key(input);
             Song cached = ResolveCache.get(key);
             if (cached != null) return cached;
             Song song = resolveUncached(input);
@@ -204,7 +373,7 @@ public class Main extends ListenerAdapter {
                 }
             }
             // Asked for a live/remix/etc. version, or iTunes doesn't know it: trust YouTube's top result
-            return resolveDirect("ytsearch1:" + input);
+            return TrackMatcher.topResult(input);
         }
 
         static Song resolveDirect(String target) throws Exception {
@@ -258,10 +427,22 @@ public class Main extends ListenerAdapter {
             }
             return songs;
         }
+
+        /** True if the request was a search or an Apple Music link, so a better match can be found. */
+        static boolean isReMatchable(String query) {
+            String lower = query.toLowerCase(Locale.ROOT);
+            return !lower.startsWith("http") || lower.contains("music.apple.com/");
+        }
+
+        /** The YouTube video id inside a watch link, or null. */
+        static String videoId(String url) {
+            Matcher m = Pattern.compile("[?&]v=([\\w-]{11})").matcher(url);
+            return m.find() ? m.group(1) : null;
+        }
     }
 
-    /** A song waiting in the queue, and who asked for it. */
-    record QueueItem(Song song, long requesterId) {}
+    /** A song waiting in the queue, who asked for it, and what they typed (used by /wrongsong). */
+    record QueueItem(Song song, long requesterId, String query) {}
 
     /** yt-dlp downloads the audio and pipes it into ffmpeg, which outputs raw PCM that Discord wants. */
     static List<Process> startPipeline(String pageUrl) throws IOException {
@@ -279,11 +460,12 @@ public class Main extends ListenerAdapter {
         record AddResult(int added, boolean startedNow) {}
 
         private final Guild guild;
-        private final Queue<QueueItem> queue = new ConcurrentLinkedQueue<>();
+        private final Deque<QueueItem> queue = new ConcurrentLinkedDeque<>();
         private StreamHandler current;
-        private Song nowPlaying;
+        private QueueItem currentItem;
         private StreamHandler preloaded;
         private QueueItem preloadedItem;
+        private LoopMode loop = LoopMode.OFF;
         private ScheduledFuture<?> idleLeave;
         private ScheduledFuture<?> aloneLeave;
 
@@ -299,35 +481,17 @@ public class Main extends ListenerAdapter {
             return count;
         }
 
-        /** Starts fetching the next queued song in the background, so it's ready the moment it's needed. */
-        private synchronized void preloadNext() {
-            if (preloaded != null) return;
-            QueueItem next = queue.peek();
-            if (next == null) return;
-            try {
-                preloaded = new StreamHandler(startPipeline(next.song().pageUrl()),
-                        finished -> WORKER.submit(() -> onTrackEnd(finished)));
-                preloadedItem = next;
-            } catch (IOException e) {
-                System.err.println("Couldn't preload " + next.song().title() + ": " + e.getMessage());
-            }
-        }
-
-        private synchronized void discardPreload() {
-            if (preloaded != null) {
-                preloaded.stop();
-                preloaded = null;
-                preloadedItem = null;
-            }
+        synchronized QueueItem currentItem() {
+            return currentItem;
         }
 
         /** Adds songs, respecting the queue limits. Starts playing if nothing was playing. */
-        synchronized AddResult enqueueAll(List<Song> songs, long requesterId) {
+        synchronized AddResult enqueueAll(List<Song> songs, long requesterId, String query) {
             int room = Math.min(MAX_QUEUED_PER_USER - queuedBy(requesterId), MAX_QUEUE_SIZE - queue.size());
             int added = 0;
             for (Song song : songs) {
                 if (added >= room) break;
-                queue.add(new QueueItem(song, requesterId));
+                queue.addLast(new QueueItem(song, requesterId, query));
                 added++;
             }
             boolean startedNow = false;
@@ -342,7 +506,7 @@ public class Main extends ListenerAdapter {
 
         synchronized boolean skip() {
             if (current == null) return false;
-            playNext();
+            advance(Advance.SKIPPED);
             return true;
         }
 
@@ -360,25 +524,85 @@ public class Main extends ListenerAdapter {
             return true;
         }
 
+        synchronized void setLoop(LoopMode mode) {
+            loop = mode;
+            discardPreload();
+            if (current != null) preloadNext();
+        }
+
+        /** Shuffles the waiting songs (not the one playing). Returns how many there are. */
+        synchronized int shuffle() {
+            List<QueueItem> items = new ArrayList<>(queue);
+            if (items.size() < 2) return items.size();
+            Collections.shuffle(items);
+            queue.clear();
+            queue.addAll(items);
+            discardPreload();
+            preloadNext();
+            return items.size();
+        }
+
+        /** Removes the song at this position in the queue (1 = next up). Returns it, or null if there isn't one. */
+        synchronized Song remove(int position) {
+            int i = 1;
+            for (Iterator<QueueItem> it = queue.iterator(); it.hasNext(); i++) {
+                QueueItem item = it.next();
+                if (i == position) {
+                    it.remove();
+                    if (position == 1) {
+                        discardPreload();
+                        preloadNext();
+                    }
+                    return item.song();
+                }
+            }
+            return null;
+        }
+
+        /** Swaps the song that's playing for a better match. Returns false if it already finished. */
+        synchronized boolean replaceCurrent(QueueItem old, QueueItem replacement) {
+            if (currentItem != old) return false;
+            queue.addFirst(replacement);
+            advance(Advance.DROP);
+            return true;
+        }
+
         synchronized void stop() {
             cancelIdleLeave();
             cancelAloneLeave();
             queue.clear();
+            discardPreload();
+            loop = LoopMode.OFF;
             if (current != null) {
                 current.stop();
                 current = null;
             }
-            nowPlaying = null;
+            currentItem = null;
             guild.getAudioManager().setSendingHandler(null);
             guild.getAudioManager().closeAudioConnection();
         }
 
-        synchronized String describeQueue() {
-            if (nowPlaying == null && queue.isEmpty()) return "The queue is empty.";
+        synchronized String describeNowPlaying() {
+            if (currentItem == null || current == null) return "Nothing is playing.";
             StringBuilder sb = new StringBuilder();
-            if (nowPlaying != null) {
+            sb.append(current.isPaused() ? "Paused: " : "Now playing: ").append(currentItem.song().title());
+            sb.append(" (").append(fmt(current.elapsedSeconds())).append(" in)");
+            sb.append("\n<").append(currentItem.song().pageUrl()).append(">");
+            if (loop != LoopMode.OFF) {
+                sb.append("\nLoop: ").append(loop.name().toLowerCase(Locale.ROOT));
+            }
+            return sb.toString();
+        }
+
+        synchronized String describeQueue() {
+            if (currentItem == null && queue.isEmpty()) return "The queue is empty.";
+            StringBuilder sb = new StringBuilder();
+            if (currentItem != null) {
                 boolean paused = current != null && current.isPaused();
-                sb.append(paused ? "Paused: " : "Now playing: ").append(nowPlaying.title()).append("\n");
+                sb.append(paused ? "Paused: " : "Now playing: ").append(currentItem.song().title()).append("\n");
+            }
+            if (loop != LoopMode.OFF) {
+                sb.append("Loop: ").append(loop.name().toLowerCase(Locale.ROOT)).append("\n");
             }
             if (!queue.isEmpty()) {
                 sb.append("\nUp next:\n");
@@ -409,13 +633,26 @@ public class Main extends ListenerAdapter {
             }
         }
 
+        /** Moves on from the current song, applying the loop mode. */
+        private synchronized void advance(Advance how) {
+            QueueItem finished = currentItem;
+            if (finished != null) {
+                if (how == Advance.FINISHED && loop == LoopMode.SONG) {
+                    queue.addFirst(finished);          // play it again
+                } else if (how != Advance.DROP && loop == LoopMode.QUEUE) {
+                    queue.addLast(finished);           // goes to the back of the queue
+                }
+            }
+            playNext();
+        }
+
         private synchronized void playNext() {
             cancelIdleLeave();
             if (current != null) {
                 current.stop();
                 current = null;
             }
-            nowPlaying = null;
+            currentItem = null;
 
             QueueItem item;
             while ((item = queue.poll()) != null) {
@@ -430,7 +667,7 @@ public class Main extends ListenerAdapter {
                         current = new StreamHandler(startPipeline(song.pageUrl()),
                                 finished -> WORKER.submit(() -> onTrackEnd(finished)));
                     }
-                    nowPlaying = song;
+                    currentItem = item;
                     guild.getAudioManager().setSendingHandler(current);
                     preloadNext();
                     return;
@@ -444,8 +681,43 @@ public class Main extends ListenerAdapter {
         }
 
         private synchronized void onTrackEnd(StreamHandler finished) {
-            if (current == finished) {
-                playNext();
+            if (current != finished) return;
+            // A song that "ended" within about 3 seconds failed to download: don't repeat it
+            boolean failed = finished.framesPlayed() < 150;
+            advance(failed ? Advance.DROP : Advance.FINISHED);
+        }
+
+        /** Which song will play after this one, given the loop mode. */
+        private QueueItem peekNext() {
+            if (loop == LoopMode.SONG) return currentItem;
+            QueueItem head = queue.peek();
+            if (head != null) return head;
+            return loop == LoopMode.QUEUE ? currentItem : null;
+        }
+
+        /** Starts fetching the next song in the background, so it's ready the moment it's needed. */
+        private synchronized void preloadNext() {
+            QueueItem next = peekNext();
+            if (next == null) {
+                discardPreload();
+                return;
+            }
+            if (preloaded != null && preloadedItem == next) return;
+            discardPreload();
+            try {
+                preloaded = new StreamHandler(startPipeline(next.song().pageUrl()),
+                        finished -> WORKER.submit(() -> onTrackEnd(finished)));
+                preloadedItem = next;
+            } catch (IOException e) {
+                System.err.println("Couldn't preload " + next.song().title() + ": " + e.getMessage());
+            }
+        }
+
+        private synchronized void discardPreload() {
+            if (preloaded != null) {
+                preloaded.stop();
+                preloaded = null;
+                preloadedItem = null;
             }
         }
 
@@ -477,6 +749,7 @@ public class Main extends ListenerAdapter {
         private final List<Process> processes;
         private final Consumer<StreamHandler> onEnd;
         private final AtomicBoolean ended = new AtomicBoolean(false);
+        private final AtomicLong framesPlayed = new AtomicLong();
         private volatile boolean readerDone = false;
         private volatile boolean stopped = false;
         private volatile boolean paused = false;
@@ -514,7 +787,17 @@ public class Main extends ListenerAdapter {
         @Override
         public ByteBuffer provide20MsAudio() {
             byte[] frame = frames.poll();
-            return frame == null ? null : ByteBuffer.wrap(frame);
+            if (frame == null) return null;
+            framesPlayed.incrementAndGet();
+            return ByteBuffer.wrap(frame);
+        }
+
+        long framesPlayed() {
+            return framesPlayed.get();
+        }
+
+        long elapsedSeconds() {
+            return framesPlayed.get() / 50; // 50 frames per second
         }
 
         void setPaused(boolean paused) {
@@ -527,8 +810,18 @@ public class Main extends ListenerAdapter {
 
         void stop() {
             stopped = true;
-            processes.forEach(Process::destroyForcibly);
             frames.clear();
+            // Clean up off-thread: ask yt-dlp to quit first so it stops properly, then make sure everything is gone
+            WORKER.submit(() -> {
+                Process downloader = processes.get(0);
+                downloader.destroy();
+                try {
+                    downloader.waitFor(2, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                processes.forEach(Process::destroyForcibly);
+            });
         }
     }
 }

@@ -1,4 +1,5 @@
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /** Remembers which song a request resolved to, so repeats start faster. Lives in memory only. */
@@ -16,6 +17,10 @@ public class ResolveCache {
         }
     };
 
+    public static String key(String input) {
+        return input.trim().toLowerCase(Locale.ROOT);
+    }
+
     public static synchronized Main.Song get(String key) {
         Entry entry = CACHE.get(key);
         if (entry == null) return null;
@@ -28,5 +33,9 @@ public class ResolveCache {
 
     public static synchronized void put(String key, Main.Song song) {
         CACHE.put(key, new Entry(song, System.currentTimeMillis()));
+    }
+
+    public static synchronized void remove(String key) {
+        CACHE.remove(key);
     }
 }

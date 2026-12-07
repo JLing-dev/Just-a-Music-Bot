@@ -3,6 +3,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class TrackMatcher {
 
@@ -18,6 +20,22 @@ public class TrackMatcher {
 
     private record Candidate(String id, String title, String channel, int duration) {}
 
+    // Videos people reported as the wrong match (cleared when the bot restarts)
+    private static final Set<String> BANNED = ConcurrentHashMap.newKeySet();
+
+    public static void ban(String videoId) {
+        BANNED.add(videoId);
+    }
+
+    /** The first YouTube result that hasn't been reported as wrong. Used when iTunes can't help. */
+    public static Main.Song topResult(String query) throws Exception {
+        for (Candidate c : search(query)) {
+            if (BANNED.contains(c.id())) continue;
+            return new Main.Song(c.title(), "https://www.youtube.com/watch?v=" + c.id());
+        }
+        throw new RuntimeException("no YouTube results for " + query);
+    }
+
     /** True if the person typed something like "live" or "remix", so we shouldn't force the studio version. */
     public static boolean wantsVariant(String userQuery) {
         String padded = " " + norm(userQuery) + " ";
@@ -30,20 +48,21 @@ public class TrackMatcher {
     /** Finds the YouTube video that best matches the real song. */
     public static Main.Song findBest(TrackInfo info, String userQuery) throws Exception {
         List<Candidate> candidates = search(info.artist() + " " + info.title());
-        if (candidates.isEmpty()) {
-            throw new RuntimeException("no YouTube results for " + info.display());
-        }
 
         System.out.println("Candidates for " + info.display() + " (" + info.durationSeconds() + "s):");
         Candidate best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
         for (Candidate c : candidates) {
+            if (BANNED.contains(c.id())) continue;
             double s = score(c, info, userQuery);
             System.out.printf("  %6.1f  %s | %s | %ds%n", s, c.title(), c.channel(), c.duration());
             if (s > bestScore) {
                 bestScore = s;
                 best = c;
             }
+        }
+        if (best == null) {
+            throw new RuntimeException("no YouTube results for " + info.display());
         }
         return new Main.Song(info.display(), "https://www.youtube.com/watch?v=" + best.id());
     }
