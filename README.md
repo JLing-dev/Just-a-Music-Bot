@@ -141,3 +141,7 @@ Each release is tagged in Git (`v1.0`, `v1.1`, and so on), so any version can be
 # Legal
 
 This project is for personal use. Downloading audio from YouTube may conflict with YouTube's terms of service, so use it at your own risk. It is not affiliated with or endorsed by Discord, YouTube, Apple, or any other service it talks to.
+
+# License
+
+License: MIT. See the License File.
