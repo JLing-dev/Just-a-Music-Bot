@@ -68,16 +68,9 @@ public class TrackMatcher {
     }
 
     private static List<Candidate> search(String query) throws Exception {
-        Process p = new ProcessBuilder("yt-dlp", "--flat-playlist", "--no-warnings",
+        String out = YtDlp.run(List.of("yt-dlp", "--flat-playlist", "--no-warnings",
                 "--print", "%(id)s" + SEP + "%(title)s" + SEP + "%(channel)s" + SEP + "%(duration)s",
-                "ytsearch10:" + query)
-                .redirectError(ProcessBuilder.Redirect.INHERIT)
-                .start();
-        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        if (!p.waitFor(30, TimeUnit.SECONDS)) {
-            p.destroyForcibly();
-            throw new RuntimeException("yt-dlp timed out");
-        }
+                "ytsearch10:" + query), 30);
 
         List<Candidate> list = new ArrayList<>();
         for (String line : out.split("\\R")) {

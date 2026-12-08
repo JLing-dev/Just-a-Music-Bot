@@ -1,5 +1,6 @@
 import club.minnced.discord.jdave.interop.JDaveSessionFactory;
 import net.dv8tion.jda.api.JDABuilder;
+import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.audio.AudioModuleConfig;
 import net.dv8tion.jda.api.audio.AudioSendHandler;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
@@ -7,7 +8,11 @@ import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.GuildVoiceState;
 import net.dv8tion.jda.api.entities.Member;
+import net.dv8tion.jda.api.entities.channel.ChannelType;
+import net.dv8tion.jda.api.entities.channel.concrete.VoiceChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.AudioChannel;
+import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
+import net.dv8tion.jda.api.entities.channel.unions.AudioChannelUnion;
 import net.dv8tion.jda.api.events.guild.voice.GuildVoiceUpdateEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
@@ -20,8 +25,10 @@ import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.utils.cache.CacheFlag;
 import org.jetbrains.annotations.NotNull;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -73,6 +80,7 @@ public class Main extends ListenerAdapter {
         if (token == null || token.isBlank()) {
             throw new IllegalStateException("DISCORD_TOKEN is missing.");
         }
+        ResolveCache.load();
         JDABuilder.createDefault(token)
                 .setAudioModuleConfig(new AudioModuleConfig()
                         .withDaveSessionFactory(new JDaveSessionFactory()))
@@ -111,6 +119,20 @@ public class Main extends ListenerAdapter {
 
     @Override
     public void onSlashCommandInteraction(@NotNull SlashCommandInteractionEvent event) {
+        try {
+            handleCommand(event);
+        } catch (Exception e) {
+            e.printStackTrace();
+            String message = "Something went wrong: " + e.getMessage();
+            if (event.isAcknowledged()) {
+                event.getHook().sendMessage(message).queue(null, ignored -> {});
+            } else {
+                event.reply(message).setEphemeral(true).queue(null, ignored -> {});
+            }
+        }
+    }
+
+    private void handleCommand(SlashCommandInteractionEvent event) {
         Guild guild = event.getGuild();
         if (guild == null) {
             event.reply("Use this in a server.").setEphemeral(true).queue();
@@ -170,6 +192,11 @@ public class Main extends ListenerAdapter {
             event.reply("Join a voice channel first.").setEphemeral(true).queue();
             return;
         }
+        String problem = voiceProblem(guild, voiceState.getChannel());
+        if (problem != null) {
+            event.reply(problem).setEphemeral(true).queue();
+            return;
+        }
 
         long userId = event.getUser().getIdLong();
         if (player.queuedBy(userId) >= MAX_QUEUED_PER_USER) {
@@ -180,6 +207,7 @@ public class Main extends ListenerAdapter {
 
         String input = event.getOption("song").getAsString().trim();
         event.deferReply().queue();
+        player.setNotifyChannel(event.getChannel());
         guild.getAudioManager().openAudioConnection(voiceState.getChannel());
 
         // Lookups take a few seconds, so keep them off Discord's event thread
@@ -250,6 +278,11 @@ public class Main extends ListenerAdapter {
             event.reply("Join a voice channel first, then pick again.").setEphemeral(true).queue();
             return;
         }
+        String problem = voiceProblem(guild, voiceState.getChannel());
+        if (problem != null) {
+            event.reply(problem).setEphemeral(true).queue();
+            return;
+        }
         if (!pendingSearches.remove(searchId, pending)) {
             return; // already handled
         }
@@ -257,6 +290,7 @@ public class Main extends ListenerAdapter {
         TrackInfo info = pending.results().get(Integer.parseInt(event.getValues().get(0)));
         long userId = event.getUser().getIdLong();
         GuildPlayer player = players.computeIfAbsent(guild.getIdLong(), id -> new GuildPlayer(guild));
+        player.setNotifyChannel(event.getChannel());
 
         event.editMessage("Picked: " + info.display() + " - looking it up...")
                 .setComponents(Collections.emptyList()).queue();
@@ -289,6 +323,7 @@ public class Main extends ListenerAdapter {
         }
 
         event.deferReply().queue();
+        player.setNotifyChannel(event.getChannel());
         WORKER.submit(() -> {
             try {
                 String badId = Song.videoId(item.song().pageUrl());
@@ -303,6 +338,33 @@ public class Main extends ListenerAdapter {
                 event.getHook().sendMessage("Couldn't find another match: " + e.getMessage()).queue();
             }
         });
+    }
+
+    /** Returns a sentence explaining why the bot can't join this voice channel, or null if it can. */
+    private static String voiceProblem(Guild guild, AudioChannelUnion channel) {
+        Member self = guild.getSelfMember();
+        List<String> missing = new ArrayList<>();
+        if (!self.hasPermission(channel, Permission.VIEW_CHANNEL)) missing.add("View Channel");
+        if (!self.hasPermission(channel, Permission.VOICE_CONNECT)) missing.add("Connect");
+        if (!self.hasPermission(channel, Permission.VOICE_SPEAK)) missing.add("Speak");
+        if (!missing.isEmpty()) {
+            return "I can't use " + channel.getAsMention() + " because my role is missing: "
+                    + String.join(", ", missing)
+                    + ". Give my role those permissions on that channel (or its category).";
+        }
+
+        AudioChannel connected = guild.getAudioManager().getConnectedChannel();
+        boolean alreadyThere = connected != null && connected.getIdLong() == channel.getIdLong();
+        if (!alreadyThere && channel.getType() == ChannelType.VOICE) {
+            VoiceChannel voice = channel.asVoiceChannel();
+            int limit = voice.getUserLimit();
+            if (limit > 0 && voice.getMembers().size() >= limit
+                    && !self.hasPermission(channel, Permission.VOICE_MOVE_OTHERS)) {
+                return channel.getAsMention() + " is full (" + limit + " users). Make room, or give my role "
+                        + "the Move Members permission so I can join anyway.";
+            }
+        }
+        return null;
     }
 
     private static String describeAdd(GuildPlayer.AddResult result, List<Song> songs) {
@@ -377,15 +439,8 @@ public class Main extends ListenerAdapter {
         }
 
         static Song resolveDirect(String target) throws Exception {
-            Process p = new ProcessBuilder("yt-dlp", "--no-playlist", "--no-warnings",
-                    "--print", "title", "--print", "webpage_url", target)
-                    .redirectError(ProcessBuilder.Redirect.INHERIT)
-                    .start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!p.waitFor(30, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                throw new RuntimeException("yt-dlp timed out");
-            }
+            String out = YtDlp.run(List.of("yt-dlp", "--no-playlist", "--no-warnings",
+                    "--print", "title", "--print", "webpage_url", target), 30);
             String[] lines = out.strip().split("\\R");
             if (lines.length < 2) {
                 throw new RuntimeException("yt-dlp found nothing");
@@ -400,16 +455,9 @@ public class Main extends ListenerAdapter {
         }
 
         static List<Song> resolvePlaylist(String url) throws Exception {
-            Process p = new ProcessBuilder("yt-dlp", "--flat-playlist", "--no-warnings",
+            String out = YtDlp.run(List.of("yt-dlp", "--flat-playlist", "--no-warnings",
                     "--playlist-end", String.valueOf(PLAYLIST_LIMIT),
-                    "--print", "%(title)s ::: %(url)s", url)
-                    .redirectError(ProcessBuilder.Redirect.INHERIT)
-                    .start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!p.waitFor(60, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                throw new RuntimeException("yt-dlp timed out");
-            }
+                    "--print", "%(title)s ::: %(url)s", url), 60);
 
             List<Song> songs = new ArrayList<>();
             for (String line : out.split("\\R")) {
@@ -444,14 +492,16 @@ public class Main extends ListenerAdapter {
     /** A song waiting in the queue, who asked for it, and what they typed (used by /wrongsong). */
     record QueueItem(Song song, long requesterId, String query) {}
 
-    /** yt-dlp downloads the audio and pipes it into ffmpeg, which outputs raw PCM that Discord wants. */
+    /**
+     * yt-dlp downloads the audio and pipes it into ffmpeg, which outputs raw PCM that Discord wants.
+     * yt-dlp's error output is captured by StreamHandler so we can tell people what went wrong.
+     */
     static List<Process> startPipeline(String pageUrl) throws IOException {
         ProcessBuilder ytDlp = new ProcessBuilder("yt-dlp", "-f", "bestaudio/best", "--no-playlist",
-                "-q", "--no-warnings", "-o", "-", pageUrl)
-                .redirectError(ProcessBuilder.Redirect.INHERIT);
+                "-q", "--no-warnings", "-o", "-", pageUrl);
         ProcessBuilder ffmpeg = new ProcessBuilder("ffmpeg", "-loglevel", "error",
                 "-i", "pipe:0", "-vn", "-f", "s16be", "-ar", "48000", "-ac", "2", "pipe:1")
-                .redirectError(ProcessBuilder.Redirect.INHERIT);
+                .redirectError(ProcessBuilder.Redirect.DISCARD);
         return ProcessBuilder.startPipeline(List.of(ytDlp, ffmpeg));
     }
 
@@ -469,8 +519,31 @@ public class Main extends ListenerAdapter {
         private ScheduledFuture<?> idleLeave;
         private ScheduledFuture<?> aloneLeave;
 
+        private volatile MessageChannel notifyChannel;
+        private String lastNotice = "";
+        private long lastNoticeAt = 0;
+
         GuildPlayer(Guild guild) {
             this.guild = guild;
+        }
+
+        /** Problems (like a song that couldn't be downloaded) are reported in the channel last used for commands. */
+        void setNotifyChannel(MessageChannel channel) {
+            this.notifyChannel = channel;
+        }
+
+        /** Posts a problem report in the channel (the same message at most once a minute). */
+        private void notifyProblem(String text) {
+            long now = System.currentTimeMillis();
+            synchronized (this) {
+                if (text.equals(lastNotice) && now - lastNoticeAt < 60_000) return;
+                lastNotice = text;
+                lastNoticeAt = now;
+            }
+            MessageChannel channel = notifyChannel;
+            if (channel == null) return;
+            channel.sendMessage(text).queue(null,
+                    error -> System.err.println("Couldn't post in the channel: " + error.getMessage()));
         }
 
         synchronized int queuedBy(long userId) {
@@ -673,6 +746,8 @@ public class Main extends ListenerAdapter {
                     return;
                 } catch (IOException e) {
                     System.err.println("Couldn't start " + song.title() + ": " + e.getMessage());
+                    notifyProblem("Couldn't start **" + song.title()
+                            + "**: the bot's audio tools failed to launch. (Server owner: check yt-dlp and ffmpeg.)");
                 }
             }
             discardPreload();
@@ -680,10 +755,24 @@ public class Main extends ListenerAdapter {
             scheduleIdleLeave();
         }
 
-        private synchronized void onTrackEnd(StreamHandler finished) {
+        /** A song stopped producing audio. If it barely played, it failed to download, so say why. */
+        private void onTrackEnd(StreamHandler finished) {
+            boolean failed = finished.framesPlayed() < 150; // under about 3 seconds
+            String details = failed ? finished.errorText() : ""; // waits up to a second for yt-dlp's last words
+            handleTrackEnd(finished, failed, details);
+        }
+
+        private synchronized void handleTrackEnd(StreamHandler finished, boolean failed, String details) {
             if (current != finished) return;
-            // A song that "ended" within about 3 seconds failed to download: don't repeat it
-            boolean failed = finished.framesPlayed() < 150;
+            if (failed) {
+                String title = currentItem != null ? currentItem.song().title() : "that song";
+                if (!details.isBlank()) {
+                    System.err.println("Playback of " + title + " failed:\n" + details);
+                }
+                String reason = YtDlp.explain(details);
+                notifyProblem("Couldn't play **" + title + "**: "
+                        + (reason != null ? reason : "the download failed."));
+            }
             advance(failed ? Advance.DROP : Advance.FINISHED);
         }
 
@@ -741,7 +830,7 @@ public class Main extends ListenerAdapter {
         }
     }
 
-    /** Feeds ffmpeg's PCM output to JDA in 20 ms frames. */
+    /** Feeds ffmpeg's PCM output to JDA in 20 ms frames, and remembers yt-dlp's error output. */
     static class StreamHandler implements AudioSendHandler {
         private static final int FRAME_BYTES = 3840; // 20 ms of 48 kHz, 16-bit, stereo
 
@@ -750,6 +839,8 @@ public class Main extends ListenerAdapter {
         private final Consumer<StreamHandler> onEnd;
         private final AtomicBoolean ended = new AtomicBoolean(false);
         private final AtomicLong framesPlayed = new AtomicLong();
+        private final Deque<String> errorLines = new ConcurrentLinkedDeque<>();
+        private final Thread errorReader;
         private volatile boolean readerDone = false;
         private volatile boolean stopped = false;
         private volatile boolean paused = false;
@@ -757,6 +848,7 @@ public class Main extends ListenerAdapter {
         StreamHandler(List<Process> processes, Consumer<StreamHandler> onEnd) {
             this.processes = processes;
             this.onEnd = onEnd;
+
             Thread reader = new Thread(() -> {
                 try (InputStream in = processes.get(processes.size() - 1).getInputStream()) {
                     while (!stopped) {
@@ -771,6 +863,22 @@ public class Main extends ListenerAdapter {
             }, "audio-reader");
             reader.setDaemon(true);
             reader.start();
+
+            // Keep the last few lines yt-dlp says, so a failed song can be explained
+            errorReader = new Thread(() -> {
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                        processes.get(0).getErrorStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        errorLines.addLast(line);
+                        if (errorLines.size() > 20) errorLines.pollFirst();
+                    }
+                } catch (IOException ignored) {
+                    // stream closed
+                }
+            }, "ytdlp-errors");
+            errorReader.setDaemon(true);
+            errorReader.start();
         }
 
         @Override
@@ -779,7 +887,7 @@ public class Main extends ListenerAdapter {
             boolean done = readerDone;
             if (!frames.isEmpty()) return true;
             if (done && ended.compareAndSet(false, true)) {
-                onEnd.accept(this); // song finished
+                onEnd.accept(this); // song finished (or failed)
             }
             return false;
         }
@@ -798,6 +906,16 @@ public class Main extends ListenerAdapter {
 
         long elapsedSeconds() {
             return framesPlayed.get() / 50; // 50 frames per second
+        }
+
+        /** yt-dlp's recent error output. Waits up to a second so the last lines have arrived. */
+        String errorText() {
+            try {
+                errorReader.join(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return String.join("\n", errorLines);
         }
 
         void setPaused(boolean paused) {
